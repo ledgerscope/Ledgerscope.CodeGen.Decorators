@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 namespace Ledgerscope.CodeGen.Decorators
 {
@@ -30,7 +31,7 @@ namespace Ledgerscope.CodeGen.Decorators
                     .AddModifiers(accessibilityModifier, SyntaxFactory.Token(SyntaxKind.AbstractKeyword), SyntaxFactory.Token(SyntaxKind.PartialKeyword))
                     .AddBaseListTypes(SyntaxFactory.SimpleBaseType(parsedType))
                     .AddMembers(getField(parsedType, fieldName))
-                    .AddMembers(getConstructor(decoratorName, constructorParamName, parsedType, fieldName))
+                    .AddMembers(getConstructor(decoratorName, constructorParamName, parsedType, fieldName, GetCref(type)))
                     .AddMembers(getMembers(type, fieldName).ToArray());
 
             if (type.TypeParameters.Any())
@@ -47,6 +48,8 @@ namespace Ledgerscope.CodeGen.Decorators
                 }
             }
 
+            classDeclaration = classDeclaration.WithLeadingTrivia(ClassDocTrivia(type));
+
             return SyntaxFactory.NamespaceDeclaration(SyntaxFactory.ParseName(type.ContainingNamespace.ToDisplayString()))
                 .AddMembers(classDeclaration);
         }
@@ -57,7 +60,7 @@ namespace Ledgerscope.CodeGen.Decorators
                     .AddVariables(SyntaxFactory.VariableDeclarator(fieldName))).AddModifiers(SyntaxFactory.Token(SyntaxKind.PrivateKeyword), SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword));
         }
 
-        private static ConstructorDeclarationSyntax getConstructor(string decoratorName, string constructorParamName, TypeSyntax typeSyntax, string fieldName)
+        private static ConstructorDeclarationSyntax getConstructor(string decoratorName, string constructorParamName, TypeSyntax typeSyntax, string fieldName, string interfaceCref)
         {
             return SyntaxFactory.ConstructorDeclaration(decoratorName)
                     .AddModifiers(SyntaxFactory.Token(SyntaxKind.PublicKeyword))
@@ -66,8 +69,34 @@ namespace Ledgerscope.CodeGen.Decorators
                         SyntaxFactory.Block(
                             SyntaxFactory.ExpressionStatement(
                                 SyntaxFactory.AssignmentExpression(
-                                    SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.IdentifierName(fieldName), SyntaxFactory.IdentifierName(constructorParamName)))));
+                                    SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.IdentifierName(fieldName), SyntaxFactory.IdentifierName(constructorParamName)))))
+                    .WithLeadingTrivia(SyntaxFactory.ParseLeadingTrivia(
+                        "/// <summary>\n" +
+                        $"/// Initializes a new instance of the decorator, wrapping the given <see cref=\"{interfaceCref}\"/>.\n" +
+                        "/// </summary>\n" +
+                        $"/// <param name=\"{constructorParamName}\">The inner instance that all calls are forwarded to.</param>\n"));
         }
+
+        private static SyntaxTriviaList InheritDocTrivia() => SyntaxFactory.ParseLeadingTrivia("/// <inheritdoc />\n");
+
+        private static SyntaxTriviaList ClassDocTrivia(INamedTypeSymbol type)
+        {
+            var cref = GetCref(type);
+            var text = new StringBuilder()
+                .Append("/// <summary>\n")
+                .Append($"/// Base decorator for <see cref=\"{cref}\"/> that forwards every member to an inner instance.\n")
+                .Append("/// Override members to add behaviour.\n")
+                .Append("/// </summary>\n");
+
+            foreach (var tp in type.TypeParameters)
+            {
+                text.Append($"/// <typeparam name=\"{tp.Name}\">Corresponds to the <c>{tp.Name}</c> type parameter of <see cref=\"{cref}\"/>.</typeparam>\n");
+            }
+
+            return SyntaxFactory.ParseLeadingTrivia(text.ToString());
+        }
+
+        private static string GetCref(INamedTypeSymbol type) => type.ToDisplayString().Replace('<', '{').Replace('>', '}');
 
         private static IEnumerable<MemberDeclarationSyntax> getMembers(INamedTypeSymbol type, string fieldName)
         {
@@ -106,7 +135,8 @@ namespace Ledgerscope.CodeGen.Decorators
                     var methodDeclaration = SyntaxFactory.MethodDeclaration(method.ReturnType.ToTypeSyntax(), method.Name)
                         .AddModifiers(SyntaxFactory.Token(SyntaxKind.PublicKeyword), SyntaxFactory.Token(SyntaxKind.VirtualKeyword))
                         .AddParameterListParameters(method.Parameters.Select(p => SyntaxFactory.Parameter(SyntaxFactory.Identifier(p.Name)).WithType(p.Type.ToTypeSyntax())).ToArray())
-                        .WithBody(SyntaxFactory.Block(statement));
+                        .WithBody(SyntaxFactory.Block(statement))
+                        .WithLeadingTrivia(InheritDocTrivia());
 
                     if (method.TypeParameters.Any())
                     {
@@ -134,7 +164,8 @@ namespace Ledgerscope.CodeGen.Decorators
                             SyntaxFactory.AccessorDeclaration(SyntaxKind.GetAccessorDeclaration)
                                 .WithBody(SyntaxFactory.Block(SyntaxFactory.ReturnStatement(SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.IdentifierName(fieldName), SyntaxFactory.IdentifierName(property.Name))))),
                             SyntaxFactory.AccessorDeclaration(SyntaxKind.SetAccessorDeclaration)
-                                .WithBody(SyntaxFactory.Block(SyntaxFactory.ExpressionStatement(SyntaxFactory.AssignmentExpression(SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.IdentifierName(fieldName), SyntaxFactory.IdentifierName(property.Name)), SyntaxFactory.IdentifierName("value"))))));
+                                .WithBody(SyntaxFactory.Block(SyntaxFactory.ExpressionStatement(SyntaxFactory.AssignmentExpression(SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.IdentifierName(fieldName), SyntaxFactory.IdentifierName(property.Name)), SyntaxFactory.IdentifierName("value"))))))
+                        .WithLeadingTrivia(InheritDocTrivia());
                 }
             }
         }
